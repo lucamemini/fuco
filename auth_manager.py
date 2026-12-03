@@ -236,8 +236,8 @@ class ResponderAuthManager:
                 }
             
             # Step 2: Change password on Cortex
-            # Cortex accepts password change via POST to /api/user/<username>/password
-            password_url = f"{self.cortex_host}/api/user/{username}/password"
+            # Cortex accepts password change via POST to /api/user/<username>/password/change
+            password_url = f"{self.cortex_host}/api/user/{username}/password/change"
             
             # Try to send password change request with current credentials
             response = requests.post(
