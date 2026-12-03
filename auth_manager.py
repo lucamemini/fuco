@@ -194,6 +194,119 @@ class ResponderAuthManager:
         except Exception as e:
             logger.error(f"API key validation error: {str(e)}")
             return False
+    
+    def change_password(self, username: str, current_password: str, new_password: str) -> Dict[str, any]:
+        """
+        Change the user's password on Cortex.
+        
+        Workflow:
+        1. Validate current password with Basic Auth on Cortex
+        2. If valid, send password change request to Cortex
+        3. Update the session with the new API key
+        
+        Args:
+            username: Cortex username
+            current_password: Current password
+            new_password: New password
+        
+        Returns:
+            Dict with:
+            - success: bool
+            - message: str (on success)
+            - error: str (on failure)
+        """
+        try:
+            # Step 1: Verify current password by attempting Basic Auth
+            verify_url = f"{self.cortex_host}/api/user/{username}/key"
+            
+            logger.info(f"Password change attempt for user: {username}")
+            
+            response = requests.get(
+                verify_url,
+                auth=HTTPBasicAuth(username, current_password),
+                timeout=10,
+                verify=True
+            )
+            
+            if response.status_code != 200:
+                logger.warning(f"Password change failed for {username}: invalid current password")
+                return {
+                    'success': False,
+                    'error': 'Invalid current password'
+                }
+            
+            # Step 2: Change password on Cortex
+            # Cortex accepts password change via POST to /api/user/<username>/password
+            password_url = f"{self.cortex_host}/api/user/{username}/password"
+            
+            # Try to send password change request with current credentials
+            response = requests.post(
+                password_url,
+                auth=HTTPBasicAuth(username, current_password),
+                json={'password': new_password},
+                timeout=10,
+                verify=True
+            )
+            
+            if response.status_code in [200, 204]:
+                logger.info(f"Password changed successfully for {username}")
+                
+                # Step 3: Get new API key with new password
+                new_api_key_response = requests.get(
+                    verify_url,
+                    auth=HTTPBasicAuth(username, new_password),
+                    timeout=10,
+                    verify=True
+                )
+                
+                if new_api_key_response.status_code == 200:
+                    new_api_key = new_api_key_response.text.strip()
+                    
+                    # Update session with new API key
+                    session['cortex_api_key'] = new_api_key
+                    session.modified = True
+                    
+                    logger.info(f"Session updated with new API key for {username}")
+                
+                return {
+                    'success': True,
+                    'message': 'Password changed successfully'
+                }
+            
+            elif response.status_code == 401:
+                logger.warning(f"Password change failed for {username}: unauthorized")
+                return {
+                    'success': False,
+                    'error': 'Invalid credentials'
+                }
+            
+            elif response.status_code == 404:
+                logger.warning(f"User {username} not found")
+                return {
+                    'success': False,
+                    'error': f'User {username} not found'
+                }
+            
+            else:
+                logger.error(f"Cortex API error during password change: {response.status_code} - {response.text}")
+                return {
+                    'success': False,
+                    'error': f'Cortex API error: {response.status_code}'
+                }
+        
+        except requests.exceptions.RequestException as e:
+            logger.error(f"Cortex connection error during password change: {str(e)}")
+            return {
+                'success': False,
+                'error': f'Connection error: {str(e)}'
+            }
+        
+        except Exception as e:
+            logger.error(f"Unexpected error during password change: {str(e)}", exc_info=True)
+            return {
+                'success': False,
+                'error': 'Internal error'
+            }
 
 
 def init_auth_manager(app, cortex_host: str, session_timeout: int = 1800):

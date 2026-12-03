@@ -234,4 +234,95 @@ def register_auth_routes(app):
             }), 500
     
     
+    @app.route('/api/auth/change-password', methods=['POST'])
+    def auth_change_password():
+        """
+        Change the password for the authenticated user.
+        
+        Request Body:
+        {
+            "current_password": "old_password",
+            "new_password": "new_password",
+            "confirm_password": "new_password"
+        }
+        
+        Response (Success):
+        {
+            "success": true,
+            "message": "Password changed successfully"
+        }
+        
+        Response (Failure):
+        {
+            "success": false,
+            "error": "Error message"
+        }
+        """
+        try:
+            auth_manager = current_app.auth_manager
+            
+            # Check if user is authenticated
+            if not auth_manager.is_authenticated():
+                return jsonify({
+                    'success': False,
+                    'error': 'Not authenticated'
+                }), 401
+            
+            data = request.get_json()
+            
+            if not data:
+                return jsonify({
+                    'success': False,
+                    'error': 'Missing request body'
+                }), 400
+            
+            current_password = data.get('current_password', '')
+            new_password = data.get('new_password', '')
+            confirm_password = data.get('confirm_password', '')
+            
+            # Validate inputs
+            if not current_password or not new_password or not confirm_password:
+                return jsonify({
+                    'success': False,
+                    'error': 'All fields are required'
+                }), 400
+            
+            if new_password != confirm_password:
+                return jsonify({
+                    'success': False,
+                    'error': 'New passwords do not match'
+                }), 400
+            
+            if len(new_password) < 8:
+                return jsonify({
+                    'success': False,
+                    'error': 'Password must be at least 8 characters long'
+                }), 400
+            
+            username = auth_manager.get_username()
+            
+            # Attempt to change password via Cortex API
+            result = auth_manager.change_password(username, current_password, new_password)
+            
+            if result['success']:
+                logger.info(f"Password changed successfully for {username}")
+                return jsonify({
+                    'success': True,
+                    'message': 'Password changed successfully'
+                }), 200
+            else:
+                logger.warning(f"Password change failed for {username}: {result.get('error')}")
+                return jsonify({
+                    'success': False,
+                    'error': result.get('error', 'Failed to change password')
+                }), 400
+        
+        except Exception as e:
+            logger.error(f"Error in auth_change_password: {str(e)}", exc_info=True)
+            return jsonify({
+                'success': False,
+                'error': 'Internal server error'
+            }), 500
+    
+    
     logger.info("Authentication routes registered successfully")

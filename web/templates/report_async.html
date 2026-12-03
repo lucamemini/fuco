@@ -264,7 +264,7 @@ body {
             <ul class="dropdown-menu dropdown-menu-end">
               {% if cortex_host %}
               <li>
-                <a class="dropdown-item" href="{{ cortex_host }}" target="_blank" rel="noopener">
+                <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#changePasswordModal">
                   <i class="fas fa-key"></i> Change password
                 </a>
               </li>
@@ -881,6 +881,131 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+</script>
+
+<!-- Change Password Modal -->
+<div class="modal fade" id="changePasswordModal" tabindex="-1" aria-labelledby="changePasswordLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="changePasswordLabel"><i class="fas fa-key"></i> Change Password</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <form id="changePasswordForm">
+          <div class="mb-3">
+            <label for="currentPassword" class="form-label">Current Password</label>
+            <input type="password" class="form-control" id="currentPassword" name="current_password" required>
+            <small class="form-text text-muted">Enter your current password for verification</small>
+          </div>
+          
+          <div class="mb-3">
+            <label for="newPassword" class="form-label">New Password</label>
+            <input type="password" class="form-control" id="newPassword" name="new_password" required minlength="8">
+            <small class="form-text text-muted">At least 8 characters</small>
+          </div>
+          
+          <div class="mb-3">
+            <label for="confirmPassword" class="form-label">Confirm New Password</label>
+            <input type="password" class="form-control" id="confirmPassword" name="confirm_password" required minlength="8">
+            <small class="form-text text-muted">Must match the new password above</small>
+          </div>
+          
+          <div id="passwordMessage" role="alert"></div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="changePasswordBtn">Change Password</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Change Password Modal Handler
+  document.getElementById('changePasswordBtn').addEventListener('click', async function() {
+    const form = document.getElementById('changePasswordForm');
+    const messageDiv = document.getElementById('passwordMessage');
+    const btn = this;
+    
+    // Clear previous messages
+    messageDiv.innerHTML = '';
+    messageDiv.className = '';
+    
+    // Get form values
+    const currentPassword = document.getElementById('currentPassword').value;
+    const newPassword = document.getElementById('newPassword').value;
+    const confirmPassword = document.getElementById('confirmPassword').value;
+    
+    // Validation
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      messageDiv.className = 'alert alert-warning';
+      messageDiv.innerHTML = '<i class="fas fa-exclamation-circle"></i> All fields are required';
+      return;
+    }
+    
+    if (newPassword.length < 8) {
+      messageDiv.className = 'alert alert-warning';
+      messageDiv.innerHTML = '<i class="fas fa-exclamation-circle"></i> Password must be at least 8 characters';
+      return;
+    }
+    
+    if (newPassword !== confirmPassword) {
+      messageDiv.className = 'alert alert-warning';
+      messageDiv.innerHTML = '<i class="fas fa-exclamation-circle"></i> Passwords do not match';
+      return;
+    }
+    
+    // Disable button and show loading
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Changing...';
+    
+    try {
+      const response = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+        },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: confirmPassword
+        })
+      });
+      
+      const result = await response.json();
+      
+      if (response.ok) {
+        messageDiv.className = 'alert alert-success';
+        messageDiv.innerHTML = '<i class="fas fa-check-circle"></i> <strong>Success!</strong> Password changed successfully';
+        
+        // Reset form
+        form.reset();
+        
+        // Close modal after 2 seconds
+        setTimeout(() => {
+          bootstrap.Modal.getInstance(document.getElementById('changePasswordModal')).hide();
+        }, 2000);
+      } else {
+        messageDiv.className = 'alert alert-danger';
+        messageDiv.innerHTML = `<i class="fas fa-times-circle"></i> <strong>Error:</strong> ${result.error || 'Failed to change password'}`;
+      }
+    } catch (error) {
+      messageDiv.className = 'alert alert-danger';
+      messageDiv.innerHTML = `<i class="fas fa-times-circle"></i> <strong>Error:</strong> ${error.message || 'Network error'}`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = 'Change Password';
+    }
+  });
+  
+  // Clear form and messages when modal is closed
+  document.getElementById('changePasswordModal').addEventListener('hidden.bs.modal', function() {
+    document.getElementById('changePasswordForm').reset();
+    document.getElementById('passwordMessage').innerHTML = '';
+  });
 </script>
 
 <script src="/js/bootstrap.bundle.min.js"></script>
