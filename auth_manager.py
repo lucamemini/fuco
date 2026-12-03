@@ -243,7 +243,10 @@ class ResponderAuthManager:
             response = requests.post(
                 password_url,
                 auth=HTTPBasicAuth(username, current_password),
-                json={'password': new_password},
+                json={
+                    'password': new_password,
+                    'currentPassword': current_password
+                },
                 timeout=10,
                 verify=True
             )
