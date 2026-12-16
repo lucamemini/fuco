@@ -234,11 +234,11 @@
     <button id="export-pdf-btn" class="action-btn-header btn-export" onclick="exportToPDF()">
       <i class="fas fa-file-pdf"></i> Export PDF
     </button>
-    <div class="btn-group ai-split">
-      <button id="ai-analysis-btn" class="action-btn-header btn-export ai-split-main" onclick="runAiAnalysis()" {% if not data.jobs %}disabled{% endif %}>
+    <div class="btn-group ai-split has-menu">
+      <button id="ai-analysis-btn" class="action-btn-header btn-export ai-split-main" onclick="runAiAnalysis()" disabled>
         <i class="fas fa-brain"></i> AI Analysis
       </button>
-      <button type="button" class="action-btn-header btn-export ai-split-toggle dropdown-toggle dropdown-toggle-split d-none" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Select AI engine" title="Select AI engine"></button>
+      <button type="button" class="action-btn-header btn-export ai-split-toggle dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Select AI engine" title="Select AI engine" disabled></button>
       <ul id="ai-provider-menu" class="dropdown-menu dropdown-menu-end"></ul>
     </div>
     <div id="responder-actions-{{ data.fuco.id }}"></div>
@@ -281,6 +281,10 @@ document.addEventListener('DOMContentLoaded', function() {
     </h5>
     <div id="tagCloud" class="d-flex flex-wrap gap-2">
       <!-- badges caricati dinamicamente -->
+    </div>
+    <div id="ai-reports-error" class="alert alert-warning mt-3 d-none" role="alert">
+      Some reports could not be loaded. AI Analysis is unavailable.
+      <button type="button" class="btn btn-sm btn-warning ms-2" onclick="loadAllReports()">Retry failed reports</button>
     </div>
   </div>
 </div>
@@ -353,6 +357,9 @@ document.addEventListener('DOMContentLoaded', function() {
 const jobs = {{ data.jobs | tojson }};
 const tlp = {{ data.fuco.tlp if data.fuco.tlp is defined else config.DEFAULT_TLP }};
 const pap = {{ data.fuco.pap if data.fuco.pap is defined else config.DEFAULT_PAP }};
+const loadedReports = new Set();
+const reportLoads = new Map();
+const failedReports = new Set();
 
 function setAiCacheIndicator(state, text) {
   const el = document.getElementById('ai-cache-indicator');
@@ -502,8 +509,9 @@ function renderAiAssessment(result, showUsageNotice = false) {
   }
 
 async function runAiAnalysis(forceRefresh = false) {
+    if (!FucoAiProvider.canAnalyze()) return;
     const btn = $('#ai-analysis-btn');
-    btn.prop('disabled', true);
+    FucoAiProvider.setBusy(true);
     btn.html('<i class="fas fa-spinner fa-spin"></i> AI Analysis...');
     renderAiStatus('AI analysis in progress...', 'info', 'Please wait while correlation across reports is completed.');
 
@@ -577,7 +585,7 @@ async function runAiAnalysis(forceRefresh = false) {
           error && error.message ? error.message : 'Unexpected error during the request.'
         );
     } finally {
-        btn.prop('disabled', jobs.length === 0);
+        FucoAiProvider.setBusy(false);
         btn.html('<i class="fas fa-brain"></i> AI Analysis');
     }
 }
@@ -712,44 +720,53 @@ function timeAgo(timestamp) {
     }
 }
 
-// Load a single report
-async function loadReport(jobId) {
-    try {
-        const response = await fetch(`/getAnalysis?JobId=${jobId}`);
-        const html = await response.text();
-        
-        $(`#content_${jobId}`).html(html);
-    namespaceReportTabs(document.getElementById(`content_${jobId}`), jobId);
-        $(`#item_${jobId}`).addClass('report-loaded');
-        
-        // Load taxonomies too
-        loadTaxonomies(jobId);
-        
-    } catch (error) {
-        console.error(`Error loading report ${jobId}:`, error);
-        $(`#content_${jobId}`).html(`
-            <div class="alert alert-danger">
-                Error loading the report: ${error.message}
-            </div>
-        `);
-    }
+function updateReportsReady() {
+    FucoAiProvider.setReady(jobs.length > 0 && jobs.every(job =>
+        job.id && job.status === 'Success' && loadedReports.has(job.id)));
+    document.getElementById('ai-reports-error').classList.toggle('d-none', failedReports.size === 0);
+}
+
+// Load each report and its taxonomies before enabling AI analysis.
+function loadReport(jobId) {
+    if (reportLoads.has(jobId)) return reportLoads.get(jobId);
+    loadedReports.delete(jobId);
+    failedReports.delete(jobId);
+    updateReportsReady();
+    const loading = (async function () {
+        try {
+            const response = await fetch(`/getAnalysis?JobId=${jobId}`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const html = await response.text();
+
+            $(`#content_${jobId}`).html(html);
+            namespaceReportTabs(document.getElementById(`content_${jobId}`), jobId);
+            $(`#item_${jobId}`).addClass('report-loaded');
+            await loadTaxonomies(jobId);
+            loadedReports.add(jobId);
+        } catch (error) {
+            console.error(`Error loading report ${jobId}:`, error);
+            failedReports.add(jobId);
+            $(`#content_${jobId}`).text('Error loading the report. Use the reload button to retry.');
+        } finally {
+            reportLoads.delete(jobId);
+            updateReportsReady();
+        }
+    })();
+    reportLoads.set(jobId, loading);
+    return loading;
 }
 
 // Load taxonomies
 async function loadTaxonomies(jobId) {
-    try {
-        const response = await fetch(`/getShort?JobId=${jobId}`);
-        const html = await response.text();
-        
-        if (html && html.trim() !== '') {
-            // Avoid adding duplicates
-            if (!$('#tagCloud').find(`[data-job-id="${jobId}"]`).length) {
-                const wrappedHtml = `<span data-job-id="${jobId}">${html}</span>`;
-                $('#tagCloud').append(wrappedHtml);
-            }
+    const response = await fetch(`/getShort?JobId=${jobId}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const html = await response.text();
+
+    if (html && html.trim() !== '') {
+        if (!$('#tagCloud').find(`[data-job-id="${jobId}"]`).length) {
+            const wrappedHtml = `<span data-job-id="${jobId}">${html}</span>`;
+            $('#tagCloud').append(wrappedHtml);
         }
-    } catch (error) {
-        console.error(`Error loading taxonomies ${jobId}:`, error);
     }
 }
 
@@ -764,15 +781,17 @@ function reloadReport(jobId) {
     loadReport(jobId);
 }
 
-// Load all badges on startup
-function loadAllTaxonomies() {
-    console.log('Loading all badges...');
-    jobs.forEach(job => {
-        loadTaxonomies(job.id);
-    });
+async function loadAllReports() {
+    const remaining = jobs.filter(job => job.id && !loadedReports.has(job.id));
+    async function worker() {
+        while (remaining.length) {
+            const job = remaining.shift();
+            if (!loadedReports.has(job.id)) await loadReport(job.id);
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(5, remaining.length) }, worker));
 }
 
-// Load reports when accordions are opened
 $(document).ready(function() {
     // Formatta i timestamp
     jobs.forEach(job => {
@@ -785,17 +804,13 @@ $(document).ready(function() {
         }
     });
     
-    // Load all badges immediately (no need to open accordions)
-    setTimeout(loadAllTaxonomies, 100);
-    setTimeout(function () {
-        FucoAiProvider.init('ai-provider-menu', function () {
-            document.getElementById('ai-assessment-panel').classList.add('d-none');
-            setAiCacheIndicator(null, 'Checking AI cache...');
-            loadAiAssessmentFromCache();
-        }).then(loadAiAssessmentFromCache);
-    }, 150);
+    FucoAiProvider.init('ai-provider-menu', function () {
+        document.getElementById('ai-assessment-panel').classList.add('d-none');
+        setAiCacheIndicator(null, 'Checking AI cache...');
+        loadAiAssessmentFromCache();
+    }).then(loadAiAssessmentFromCache);
+    loadAllReports();
     
-    // Load the LONG report only when the accordion is opened
     $('.accordion-button').on('click', function() {
         const targetId = $(this).data('bs-target');
         const jobId = targetId.replace('#collapse_', '');

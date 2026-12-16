@@ -97,6 +97,75 @@ class InternalProviderTests(unittest.TestCase):
             ai_manager.call_internal({})
         self.assertNotIn("sensitive", str(raised.exception))
 
+    @patch("ai_manager.url_request.build_opener")
+    def test_http_error_logs_redacted_details_without_exposing_them_to_client(self, build_opener):
+        body = (
+            b'{"error":{"message":"Blocked by policy at https://internal.example/v1 '
+            b'Bearer test-token","token":"other-secret"}}'
+        )
+        build_opener.return_value.open.side_effect = HTTPError(
+            "https://internal.example", 403, "Forbidden", {}, io.BytesIO(body)
+        )
+        with patch.object(config_ai, "AI_LOG_REQUEST_RESPONSE", True):
+            with self.assertLogs("ai_manager", level="WARNING") as logs:
+                with self.assertRaises(ai_manager.AIProviderError) as raised:
+                    ai_manager.call_internal({})
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(str(raised.exception), "Internal AI HTTP error: 403")
+        log = "\n".join(logs.output)
+        self.assertIn("Blocked by policy", log)
+        self.assertNotIn("test-token", log)
+        self.assertNotIn("other-secret", log)
+        self.assertNotIn("internal.example", log)
+
+    @patch("ai_manager.url_request.build_opener")
+    def test_http_error_log_is_bounded_and_can_be_disabled(self, build_opener):
+        body = b"Policy denied " + b"x" * 10000
+        opener = build_opener.return_value
+        with patch.object(config_ai, "AI_LOG_REQUEST_RESPONSE", True), \
+             patch.object(config_ai, "AI_LOG_MAX_CHARS", 30):
+            opener.open.side_effect = HTTPError("https://internal.example", 403, "Forbidden", {}, io.BytesIO(body))
+            with self.assertLogs("ai_manager", level="WARNING") as logs:
+                with self.assertRaises(ai_manager.AIProviderError):
+                    ai_manager.call_internal({})
+        self.assertIn("Policy denied", logs.output[0])
+        self.assertIn("[truncated]", logs.output[0])
+        self.assertNotIn("x" * 40, logs.output[0])
+
+        with patch.object(config_ai, "AI_LOG_REQUEST_RESPONSE", False), \
+             patch.object(ai_manager.logger, "warning") as warning:
+            opener.open.side_effect = HTTPError("https://internal.example", 403, "Forbidden", {}, io.BytesIO(body))
+            with self.assertRaises(ai_manager.AIProviderError):
+                ai_manager.call_internal({})
+            warning.assert_not_called()
+
+    @patch("ai_manager.url_request.build_opener")
+    def test_error_read_failure_preserves_provider_status(self, build_opener):
+        class UnreadableBody(io.BytesIO):
+            def read(self, size=-1):
+                raise OSError("read failed")
+
+        build_opener.return_value.open.side_effect = HTTPError(
+            "https://internal.example", 403, "Forbidden", {}, UnreadableBody()
+        )
+        with patch.object(config_ai, "AI_LOG_REQUEST_RESPONSE", True):
+            with self.assertLogs("ai_manager", level="WARNING") as logs:
+                with self.assertRaises(ai_manager.AIProviderError) as raised:
+                    ai_manager.call_internal({})
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertIn("could not read response body", logs.output[0])
+
+    @patch("ai_manager.url_request.build_opener")
+    def test_empty_http_error_body(self, build_opener):
+        build_opener.return_value.open.side_effect = HTTPError(
+            "https://internal.example", 403, "Forbidden", {}, None
+        )
+        with patch.object(config_ai, "AI_LOG_REQUEST_RESPONSE", True):
+            with self.assertLogs("ai_manager", level="WARNING") as logs:
+                with self.assertRaises(ai_manager.AIProviderError):
+                    ai_manager.call_internal({})
+        self.assertIn("[empty response]", logs.output[0])
+
     @patch("ai_manager.time.sleep")
     @patch("ai_manager.url_request.build_opener")
     def test_timeout_retries_then_fails(self, build_opener, sleep):

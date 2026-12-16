@@ -308,11 +308,11 @@ body {
     <button id="export-pdf-btn" class="action-btn-header btn-export" onclick="exportToPDF()" disabled>
       <i class="fas fa-file-pdf"></i> Export PDF
     </button>
-    <div class="btn-group ai-split">
+    <div class="btn-group ai-split has-menu">
       <button id="ai-analysis-btn" class="action-btn-header btn-export ai-split-main" onclick="runAiAnalysis()" disabled>
         <i class="fas fa-brain"></i> AI Analysis
       </button>
-      <button type="button" class="action-btn-header btn-export ai-split-toggle dropdown-toggle dropdown-toggle-split d-none" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Select AI engine" title="Select AI engine"></button>
+      <button type="button" class="action-btn-header btn-export ai-split-toggle dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Select AI engine" title="Select AI engine" disabled></button>
       <ul id="ai-provider-menu" class="dropdown-menu dropdown-menu-end"></ul>
     </div>
     <div id="responder-actions-{{ data.fuco.id }}"></div>
@@ -383,6 +383,7 @@ analyzers.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 
 let submittedCount = 0;
 let completedCount = 0;
+let hasUnfinishedJobs = false;
 const totalCount = analyzers.length;
 const jobsMap = {}; // analyzer -> job_id
 const loadedTaxonomies = new Set();
@@ -495,9 +496,12 @@ async function submitJob(analyzer) {
 function pollJob(analyzer, jobId) {
     const analyzerId = analyzer.replace(/\./g, '_');
     let attempts = 0;
+    let polling = false;
     const maxAttempts = 60;
     
     const pollInterval = setInterval(async () => {
+        if (polling) return;
+        polling = true;
         attempts++;
         
         if (attempts > maxAttempts) {
@@ -519,12 +523,15 @@ function pollJob(analyzer, jobId) {
                 
             } else if (result.status === 'failed' || result.status === 'error') {
                 clearInterval(pollInterval);
-                markJobError(analyzerId, result.report_status || result.error || 'Error');
+                markJobError(analyzerId, result.report_status || result.error || 'Error',
+                    result.status === 'failed' && ['Failure', 'Deleted'].includes(result.report_status));
             }
             
         } catch (error) {
             clearInterval(pollInterval);
             markJobError(analyzerId, `Polling error: ${error.message}`);
+        } finally {
+            polling = false;
         }
         
     }, 2000);
@@ -534,6 +541,7 @@ function pollJob(analyzer, jobId) {
 async function loadJobReport(analyzerId, jobId) {
     try {
         const response = await fetch(`/getAnalysis?JobId=${jobId}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const html = await response.text();
         
         $(`#content_${analyzerId}`).html(html);
@@ -561,6 +569,7 @@ async function loadJobTaxonomies(jobId) {
         loadedTaxonomies.add(jobId);
         
         const response = await fetch(`/getShort?JobId=${jobId}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const html = await response.text();
         
         if (html && html.trim() !== '') {
@@ -571,11 +580,13 @@ async function loadJobTaxonomies(jobId) {
     } catch (error) {
         console.error(`Error loading taxonomies ${jobId}:`, error);
         loadedTaxonomies.delete(jobId);
+        throw error;
     }
 }
 
 // Mark a job as error
-function markJobError(analyzerId, errorMsg) {
+function markJobError(analyzerId, errorMsg, isFinal = false) {
+    if (!isFinal) hasUnfinishedJobs = true;
     $(`#item_${analyzerId}`).addClass('job-error');
     $(`#spinner_${analyzerId}`).hide();
     $(`#content_${analyzerId}`).html(`
@@ -590,7 +601,7 @@ function markJobError(analyzerId, errorMsg) {
 function checkExportReady() {
     if (completedCount === totalCount) {
         $('#export-pdf-btn').prop('disabled', false);
-        $('#ai-analysis-btn').prop('disabled', false);
+        FucoAiProvider.setReady(totalCount > 0 && !hasUnfinishedJobs && Object.keys(jobsMap).length > 0);
     }
 }
 
@@ -706,8 +717,9 @@ function renderAiAssessment(result) {
   }
 
 async function runAiAnalysis(forceRefresh = false) {
+    if (!FucoAiProvider.canAnalyze()) return;
     const btn = $('#ai-analysis-btn');
-    btn.prop('disabled', true);
+    FucoAiProvider.setBusy(true);
     btn.html('<i class="fas fa-spinner fa-spin"></i> AI Analysis...');
     renderAiStatus('AI analysis in progress...', 'info', 'Please wait while correlation across reports is completed.');
 
@@ -784,7 +796,7 @@ async function runAiAnalysis(forceRefresh = false) {
           error && error.message ? error.message : 'Unexpected error during the request.'
         );
     } finally {
-        btn.prop('disabled', completedCount !== totalCount);
+        FucoAiProvider.setBusy(false);
         btn.html('<i class="fas fa-brain"></i> AI Analysis');
     }
 }

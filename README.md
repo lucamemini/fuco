@@ -408,6 +408,10 @@ OpenAI-compatible chat completions and return the assessment as JSON text.
 `AI_INTERNAL_REASONING_EFFORT` defaults to `low`; set it to `None` if the
 server does not support that parameter. Requests use the provider timeout,
 output token limit, prompts and TLP/PAP guardrails. Redirects are rejected.
+When `AI_LOG_REQUEST_RESPONSE` is enabled, internal provider HTTP errors include
+a response excerpt in the server logs, limited by `AI_LOG_MAX_CHARS`. Known
+credentials and URLs are masked on a best-effort basis, but provider messages
+may still contain sensitive information; restrict access to the logs.
 
 **Main settings in `config_ai.py`:**
 - `AI_ENABLED`: enable/disable the feature

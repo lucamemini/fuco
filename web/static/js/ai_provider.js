@@ -3,6 +3,10 @@
 window.FucoAiProvider = (function () {
   const STORAGE_KEY = 'fuco.ai.provider';
   let current = null;
+  let ready = false;
+  let busy = false;
+  let providerCount = 0;
+  let providersLoaded = false;
 
   function stored() {
     try { return localStorage.getItem(STORAGE_KEY) || null; } catch (e) { return null; }
@@ -16,6 +20,37 @@ window.FucoAiProvider = (function () {
 
   function selected() {
     return current || stored();
+  }
+
+  function syncButtons() {
+    const main = document.getElementById('ai-analysis-btn');
+    const toggle = document.querySelector('.ai-split-toggle');
+    const enabled = ready && !busy && providersLoaded && providerCount > 0;
+    if (main) {
+      main.disabled = !enabled;
+      main.title = providersLoaded && providerCount === 0 ? 'No AI providers available' : '';
+    }
+    if (toggle) {
+      toggle.disabled = !enabled || providerCount < 2;
+      if (toggle.disabled && window.bootstrap) {
+        const dropdown = window.bootstrap.Dropdown.getInstance(toggle);
+        if (dropdown) dropdown.hide();
+      }
+    }
+  }
+
+  function setReady(value) {
+    ready = Boolean(value);
+    syncButtons();
+  }
+
+  function setBusy(value) {
+    busy = Boolean(value);
+    syncButtons();
+  }
+
+  function canAnalyze() {
+    return ready && !busy && providersLoaded && providerCount > 0;
   }
 
   function renderMenu(menu, providers, onChange, toggle) {
@@ -49,6 +84,7 @@ window.FucoAiProvider = (function () {
       if (!response.ok) throw new Error('providers unavailable');
       const data = await response.json();
       const providers = (data.providers || []).filter(function (p) { return p.available; });
+      providerCount = providers.length;
 
       (data.providers || []).forEach(function (p) { labels[p.id] = p.label; });
       const ids = providers.map(function (p) { return p.id; });
@@ -62,9 +98,14 @@ window.FucoAiProvider = (function () {
         renderMenu(menu, providers, onChange, toggle);
       }
     } catch (e) {
+      console.error('Unable to load AI providers:', e);
+      providerCount = 0;
       if (toggle) toggle.classList.add('d-none');
+    } finally {
+      providersLoaded = true;
+      syncButtons();
     }
   }
 
-  return { init: init, selected: selected, label: label };
+  return { init: init, selected: selected, label: label, setReady: setReady, setBusy: setBusy, canAnalyze: canAnalyze };
 })();

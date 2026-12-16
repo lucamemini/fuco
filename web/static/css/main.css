@@ -1105,6 +1105,15 @@ legend {
   cursor: not-allowed;
 }
 
+.ai-split .action-btn-header:disabled,
+.ai-split .action-btn-header:disabled:hover {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: #0d6efd;
+  box-shadow: none;
+  transform: none;
+}
+
 /* Responder execute buttons (disabled) */
 #executeResponderBtn:disabled,
 #bulkExecuteBtn:disabled {

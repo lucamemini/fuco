@@ -97,7 +97,7 @@ AI_MAX_OUTPUT_TOKENS = 4096  # Gemini Flash max is 8192; 4096 fits full JSON sch
 AI_REQUIRE_FINAL_RESULTS = True
 
 # AI call logging
-AI_LOG_REQUEST_RESPONSE = True
+AI_LOG_REQUEST_RESPONSE = True  # Also logs redacted internal provider HTTP error excerpts
 AI_LOG_FULL_JSON = False   # Set True only for temporary deep debugging
 AI_LOG_MAX_CHARS = 1000    # Clip long excerpts to keep logs readable/safe
 

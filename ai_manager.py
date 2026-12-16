@@ -14,6 +14,7 @@ import re
 import socket
 import time
 from datetime import datetime
+from http.client import HTTPException
 from typing import Tuple
 from urllib import error as url_error
 from urllib import request as url_request
@@ -137,6 +138,20 @@ def _redact_sensitive_value(value):
     value = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[REDACTED_EMAIL]", value)
     value = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[REDACTED_IPV4]", value)
     return value
+
+
+def _redact_internal_error_detail(detail: str, api_key: str, base_url: str) -> str:
+    for secret in (api_key, json.dumps(api_key, ensure_ascii=False)[1:-1], base_url):
+        if secret:
+            detail = detail.replace(secret, "[REDACTED]")
+    detail = re.sub(r"(?i)\bbearer\s+[^\s\"'<>,}]+", "Bearer [REDACTED]", detail)
+    detail = re.sub(
+        r"""(?i)(["']?(?:api[_-]?key|authorization|access[_-]?token|token|password)["']?\s*[:=]\s*["']?)[^\s"',}<>]+""",
+        r"\1[REDACTED]",
+        detail,
+    )
+    detail = re.sub(r"""(?i)https?://[^\s"'<>]+""", "[REDACTED_URL]", detail)
+    return _redact_sensitive_value(detail)
 
 
 def _apply_redaction(obj):
@@ -566,6 +581,19 @@ def call_internal(bundle: dict) -> Tuple[dict, dict]:
             break
         except url_error.HTTPError as exc:
             status = exc.code
+            if bool(getattr(ai_cfg, "AI_LOG_REQUEST_RESPONSE", True)):
+                try:
+                    raw_detail = exc.read(8193)
+                    detail = raw_detail[:8192].decode("utf-8", errors="replace")
+                    if len(raw_detail) > 8192:
+                        detail += "... [truncated]"
+                    detail = _redact_internal_error_detail(detail, api_key, base_url)
+                    logger.warning(
+                        "AI_ERROR provider=internal status_code=%s detail=%r",
+                        status, _truncate_for_log(detail or "[empty response]", _get_log_max_chars()),
+                    )
+                except (OSError, ValueError, HTTPException):
+                    logger.warning("AI_ERROR provider=internal status_code=%s could not read response body", status)
             raise AIProviderError(
                 f"Internal AI HTTP error: {status}",
                 status_code=502 if status in (401, 403, 404) or 300 <= status < 400 else status,
