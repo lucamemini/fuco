@@ -19,7 +19,7 @@ AI_MODEL = 'gemini-flash-latest'  # model of the 'gemini' provider
 #   api_key_env  : environment variables checked for the API key (in order)
 #   secret_attr  : attribute name read from secretai.py for the API key
 # A provider is usable only if enabled, implemented in ai_manager (register_provider)
-# and an API key is configured. Placeholders below are not implemented yet.
+# and an API key is configured. The internal provider also requires a base URL.
 AI_PROVIDERS = {
     'gemini': {
         'label': 'Google Gemini (free)',
@@ -34,6 +34,13 @@ AI_PROVIDERS = {
         'enabled': True,
         'api_key_env': ['GTI_APIKEY', 'AI_GTI_API_KEY'],
         'secret_attr': 'AI_GTI_API_KEY',
+    },
+    'internal': {
+        'label': 'Internal AI',
+        'model': 'Qwen/Qwen3.8-27B-FP8',
+        'enabled': False,
+        'api_key_env': ['FUCO_AI_INTERNAL_API_KEY'],
+        'secret_attr': 'AI_INTERNAL_API_KEY',
     },
     'openai': {
         'label': 'OpenAI',
@@ -107,8 +114,8 @@ AI_GEMINI_ENDPOINT_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/
 AI_GTI_BASE_URL = "https://www.virustotal.com/api/v3"
 AI_GTI_TIMEOUT_SECONDS = 900
 
-# Optional explicit key in non-secret config (not recommended)
-AI_API_KEY = None
+# Set FUCO_AI_INTERNAL_BASE_URL locally to the HTTPS API base URL ending in /v1.
+AI_INTERNAL_REASONING_EFFORT = "low"
 
 # System prompt
 AI_SYSTEM_PROMPT = (

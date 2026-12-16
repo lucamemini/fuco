@@ -2,7 +2,7 @@
 AI assessment manager.
 Handles normalization, cache key generation, cache usage and the provider registry
 (each provider implements `fn(bundle) -> (assessment, meta)` and is registered with
-@register_provider; currently implemented: gemini).
+@register_provider).
 """
 
 import hashlib
@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Tuple
 from urllib import error as url_error
 from urllib import request as url_request
+from urllib.parse import urlsplit
 
 import config_ai as ai_cfg
 from statistics_manager import record_event_safely
@@ -235,6 +236,22 @@ def get_api_key(provider: str = None) -> str:
     return ""
 
 
+def _internal_base_url() -> str:
+    return os.getenv("FUCO_AI_INTERNAL_BASE_URL", "").strip().rstrip("/")
+
+
+def _valid_internal_base_url(base_url: str) -> bool:
+    try:
+        parts = urlsplit(base_url)
+        return bool(
+            parts.scheme == "https" and parts.hostname and parts.port != 0
+            and not parts.username and not parts.password
+            and not parts.query and not parts.fragment
+        )
+    except ValueError:
+        return False
+
+
 def is_provider_available(provider: str = None) -> bool:
     provider_id = str(provider or get_default_provider()).strip().lower()
     cfg = get_provider_config(provider_id)
@@ -242,6 +259,7 @@ def is_provider_available(provider: str = None) -> bool:
         cfg.get("enabled")
         and provider_id in _PROVIDER_CALLS
         and get_api_key(provider_id)
+        and (provider_id != "internal" or _valid_internal_base_url(_internal_base_url()))
     )
 
 
@@ -257,6 +275,8 @@ def resolve_provider(requested: str = None) -> str:
         raise AIProviderError(f"AI provider '{provider_id}' is not implemented yet", status_code=501)
     if not get_api_key(provider_id):
         raise AIProviderError(f"AI provider '{provider_id}' has no API key configured", status_code=503)
+    if provider_id == "internal" and not _valid_internal_base_url(_internal_base_url()):
+        raise AIProviderError("Internal AI base URL is missing or invalid; configure FUCO_AI_INTERNAL_BASE_URL with an HTTPS URL", status_code=503)
     return provider_id
 
 
@@ -374,6 +394,8 @@ def make_cache_key(bundle: dict, provider: str = None) -> str:
         "prompt_version": getattr(ai_cfg, "AI_PROMPT_VERSION", "v1"),
         "policy_version": getattr(ai_cfg, "AI_POLICY_VERSION", "v1"),
     }
+    if provider_id == "internal":
+        stable["base_url"] = _internal_base_url()
     return _hash_payload(stable)
 
 
@@ -387,6 +409,8 @@ def make_latest_index_key(observable: str, datatype: str, provider: str = None) 
         "prompt_version": getattr(ai_cfg, "AI_PROMPT_VERSION", "v1"),
         "policy_version": getattr(ai_cfg, "AI_POLICY_VERSION", "v1"),
     }
+    if provider_id == "internal":
+        stable["base_url"] = _internal_base_url()
     return "latest:" + _hash_payload(stable)
 
 
@@ -473,6 +497,98 @@ def _build_prompt_parts(bundle: dict) -> Tuple[str, str]:
 def _build_prompt(bundle: dict) -> str:
     system_prompt, user_prompt = _build_prompt_parts(bundle)
     return system_prompt + "\n" + user_prompt
+
+
+class _NoRedirect(url_request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+@register_provider("internal")
+def call_internal(bundle: dict) -> Tuple[dict, dict]:
+    base_url = _internal_base_url()
+    if not _valid_internal_base_url(base_url):
+        raise AIProviderError("Internal AI base URL is missing or invalid; configure FUCO_AI_INTERNAL_BASE_URL with an HTTPS URL", status_code=503)
+    api_key = get_api_key("internal")
+    if not api_key:
+        raise AIProviderError("Internal AI API key not configured", status_code=503)
+    model = get_provider_model("internal")
+    if not model:
+        raise AIProviderError("Internal AI model not configured", status_code=503)
+
+    system_prompt, user_prompt = _build_prompt_parts(bundle)
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": ai_cfg.AI_TEMPERATURE,
+        "max_tokens": ai_cfg.AI_MAX_OUTPUT_TOKENS,
+    }
+    reasoning_effort = getattr(ai_cfg, "AI_INTERNAL_REASONING_EFFORT", None)
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
+    req = url_request.Request(
+        base_url + "/chat/completions",
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+        method="POST",
+    )
+    timeout = int(getattr(ai_cfg, "AI_TIMEOUT_SECONDS", 60))
+    retries = max(0, int(getattr(ai_cfg, "AI_TIMEOUT_RETRIES", 1)))
+    opener = url_request.build_opener(_NoRedirect())
+    started = time.time()
+    for attempt in range(retries + 1):
+        try:
+            with opener.open(req, timeout=timeout) as response:
+                parsed = json.loads(response.read().decode("utf-8"))
+            break
+        except url_error.HTTPError as exc:
+            status = exc.code
+            raise AIProviderError(
+                f"Internal AI HTTP error: {status}",
+                status_code=502 if status in (401, 403, 404) or 300 <= status < 400 else status,
+            ) from exc
+        except (url_error.URLError, TimeoutError, socket.timeout) as exc:
+            if _is_timeout_error(exc):
+                if attempt < retries:
+                    time.sleep(min(2 ** attempt, 3))
+                    continue
+                raise AIProviderError("Internal AI request timed out", status_code=504, retry_after_seconds=5) from exc
+            raise AIProviderError("Internal AI connection failed", status_code=502) from exc
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise AIProviderError("Internal AI returned an invalid JSON response", status_code=502) from exc
+
+    if not isinstance(parsed, dict):
+        raise AIProviderError("Internal AI returned an invalid response", status_code=502)
+    choices = parsed.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise AIProviderError("Internal AI returned no completion", status_code=502)
+    message = choices[0].get("message")
+    text = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise AIProviderError("Internal AI returned an empty completion", status_code=502)
+    try:
+        assessment = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise AIProviderError("Internal AI completion is not valid JSON", status_code=502) from exc
+    if not isinstance(assessment, dict):
+        raise AIProviderError("Internal AI assessment is not a JSON object", status_code=502)
+
+    usage = parsed.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
+    meta = {
+        "model": model,
+        "latency_ms": int((time.time() - started) * 1000),
+        "token_usage": {
+            "input_tokens": usage.get("prompt_tokens"),
+            "output_tokens": usage.get("completion_tokens"),
+            "total_tokens": usage.get("total_tokens"),
+        },
+    }
+    return _normalize_assessment(assessment), meta
 
 
 @register_provider("gemini")
