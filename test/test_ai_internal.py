@@ -17,7 +17,7 @@ class InternalProviderTests(unittest.TestCase):
         })
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.provider = patch.dict(config_ai.AI_PROVIDERS["internal"], {"enabled": True})
+        self.provider = patch.dict(config_ai.AI_PROVIDERS["internal"], {"enabled": True, "base_url": ""})
         self.provider.start()
         self.addCleanup(self.provider.stop)
 
@@ -57,6 +57,25 @@ class InternalProviderTests(unittest.TestCase):
                 ai_manager.resolve_provider("internal")
 
     @patch("ai_manager.url_request.build_opener")
+    def test_configured_url_takes_precedence_and_changes_cache(self, build_opener):
+        first = ai_manager.make_cache_key({}, "internal")
+        first_latest = ai_manager.make_latest_index_key("example", "domain", "internal")
+        config_ai.AI_PROVIDERS["internal"]["base_url"] = "https://configured.example/v1/"
+        self.assertTrue(ai_manager.is_provider_available("internal"))
+        self.assertNotEqual(first, ai_manager.make_cache_key({}, "internal"))
+        self.assertNotEqual(first_latest, ai_manager.make_latest_index_key("example", "domain", "internal"))
+        build_opener.return_value.open.return_value.__enter__.return_value.read.return_value = (
+            b'{"choices":[{"message":{"content":"{}"}}]}'
+        )
+        ai_manager.call_internal({})
+        request = build_opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://configured.example/v1/chat/completions")
+        config_ai.AI_PROVIDERS["internal"]["base_url"] = "http://insecure.example/v1"
+        self.assertFalse(ai_manager.is_provider_available("internal"))
+        with self.assertRaises(ai_manager.AIProviderError):
+            ai_manager.resolve_provider("internal")
+
+    @patch("ai_manager.url_request.build_opener")
     def test_invalid_completions_are_rejected(self, build_opener):
         read = build_opener.return_value.open.return_value.__enter__.return_value.read
         for content in (None, "not json", "[]"):
@@ -88,6 +107,60 @@ class InternalProviderTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 504)
         self.assertEqual(build_opener.return_value.open.call_count, 2)
         sleep.assert_called_once()
+
+
+class ProviderTimeoutTests(unittest.TestCase):
+    @patch("ai_manager.get_api_key", return_value="test-key")
+    @patch("requests.post")
+    @patch("ai_manager.url_request.urlopen")
+    @patch("ai_manager.url_request.build_opener")
+    def test_each_provider_uses_its_own_timeout(self, build_opener, urlopen, post, get_api_key):
+        gemini_response = {"candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
+        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps(gemini_response).encode()
+        build_opener.return_value.open.return_value.__enter__.return_value.read.return_value = (
+            b'{"choices":[{"message":{"content":"{}"}}]}'
+        )
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {
+            "data": {"attributes": {"events": [{
+                "message_type": "AGENT_FINAL_RESPONSE",
+                "agent_final_response": {"widgets": [{
+                    "widget_type": "MARKDOWN_TEXT",
+                    "markdown_text_widget": {"text": "{}"},
+                }]},
+            }]}}
+        }
+        with patch.dict(config_ai.AI_PROVIDERS["gemini"], {
+                 "timeout_seconds": 11, "endpoint_template": "https://gemini.example/models/{model}:generateContent",
+             }), \
+             patch.dict(config_ai.AI_PROVIDERS["gti"], {
+                 "timeout_seconds": 22, "base_url": "https://gti.example/api/",
+             }), \
+             patch.dict(config_ai.AI_PROVIDERS["internal"], {
+                 "timeout_seconds": 33, "base_url": "https://internal.example/v1",
+             }):
+            ai_manager.call_gemini({})
+            ai_manager.call_gti({})
+            ai_manager.call_internal({})
+
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 11)
+        self.assertEqual(post.call_args.kwargs["timeout"], 22)
+        self.assertEqual(build_opener.return_value.open.call_args.kwargs["timeout"], 33)
+        self.assertEqual(
+            urlopen.call_args.args[0].full_url,
+            "https://gemini.example/models/" + config_ai.AI_PROVIDERS["gemini"]["model"] + ":generateContent",
+        )
+        self.assertEqual(post.call_args.args[0], "https://gti.example/api/agentspace/sessions")
+
+    @patch("ai_manager.get_api_key", return_value="test-key")
+    @patch("ai_manager.url_request.build_opener")
+    def test_invalid_provider_timeout_is_rejected(self, build_opener, get_api_key):
+        with patch.dict(config_ai.AI_PROVIDERS["internal"], {
+            "base_url": "https://internal.example/v1", "timeout_seconds": 0,
+        }):
+            with self.assertRaises(ai_manager.AIProviderError):
+                ai_manager.call_internal({})
+        build_opener.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -15,6 +15,9 @@ AI_MODEL = 'gemini-flash-latest'  # model of the 'gemini' provider
 # Provider registry (selectable from the GUI).
 #   label        : name shown in the dropdown
 #   model        : model sent to the provider
+#   endpoint_template : Gemini endpoint with a {model} placeholder
+#   base_url     : API base URL for GTI or the internal provider (ending in /v1)
+#   timeout_seconds : request timeout in seconds
 #   enabled      : False hides the provider from the dropdown's selectable options
 #   api_key_env  : environment variables checked for the API key (in order)
 #   secret_attr  : attribute name read from secretai.py for the API key
@@ -25,6 +28,8 @@ AI_PROVIDERS = {
         'label': 'Google Gemini (free)',
         'model': AI_MODEL,
         'enabled': True,
+        'timeout_seconds': 60,
+        'endpoint_template': 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
         'api_key_env': ['FUCO_AI_API_KEY', 'GEMINI_API_KEY'],
         'secret_attr': 'AI_API_KEY',
     },
@@ -32,6 +37,8 @@ AI_PROVIDERS = {
         'label': 'Google Threat Intelligence (Enterprise)',
         'model': 'gti-agent',
         'enabled': True,
+        'timeout_seconds': 900,
+        'base_url': 'https://www.virustotal.com/api/v3',
         'api_key_env': ['GTI_APIKEY', 'AI_GTI_API_KEY'],
         'secret_attr': 'AI_GTI_API_KEY',
     },
@@ -39,6 +46,8 @@ AI_PROVIDERS = {
         'label': 'Internal AI',
         'model': 'Qwen/Qwen3.8-27B-FP8',
         'enabled': False,
+        'timeout_seconds': 60,
+        'base_url': '',  # e.g. https://your-internal-host/v1
         'api_key_env': ['FUCO_AI_INTERNAL_API_KEY'],
         'secret_attr': 'AI_INTERNAL_API_KEY',
     },
@@ -46,6 +55,7 @@ AI_PROVIDERS = {
         'label': 'OpenAI',
         'model': 'gpt-4o-mini',
         'enabled': False,
+        'timeout_seconds': 60,
         'api_key_env': ['OPENAI_API_KEY'],
         'secret_attr': 'AI_OPENAI_API_KEY',
     },
@@ -53,6 +63,7 @@ AI_PROVIDERS = {
         'label': 'Anthropic Claude',
         'model': 'claude-sonnet-4-5',
         'enabled': False,
+        'timeout_seconds': 60,
         'api_key_env': ['ANTHROPIC_API_KEY'],
         'secret_attr': 'AI_ANTHROPIC_API_KEY',
     },
@@ -63,7 +74,6 @@ AI_PROMPT_VERSION = 'v3'
 AI_POLICY_VERSION = 'v1'
 
 # Request limits / behavior
-AI_TIMEOUT_SECONDS = 60
 AI_TIMEOUT_RETRIES = 1
 AI_MAX_JOBS = 100
 AI_MAX_INPUT_BYTES = 250000
@@ -107,14 +117,6 @@ AI_MAX_TLP = 2
 # Es: AI_MAX_PAP = 2 blocca PAP:RED, consente fino a PAP:AMBER
 AI_MAX_PAP = 2
 
-# Gemini endpoint template
-AI_GEMINI_ENDPOINT_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-
-# Google Threat Intelligence agentic sessions (synchronous, can be slow)
-AI_GTI_BASE_URL = "https://www.virustotal.com/api/v3"
-AI_GTI_TIMEOUT_SECONDS = 900
-
-# Set FUCO_AI_INTERNAL_BASE_URL locally to the HTTPS API base URL ending in /v1.
 AI_INTERNAL_REASONING_EFFORT = "low"
 
 # System prompt

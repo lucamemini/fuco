@@ -214,6 +214,23 @@ def get_provider_model(provider: str = None) -> str:
     return str(get_provider_config(provider).get("model") or "")
 
 
+def _get_provider_timeout(provider: str) -> int:
+    cfg = get_provider_config(provider)
+    if "timeout_seconds" in cfg:
+        value = cfg["timeout_seconds"]
+    elif provider == "gti":
+        value = getattr(ai_cfg, "AI_GTI_TIMEOUT_SECONDS", 900)
+    else:
+        value = getattr(ai_cfg, "AI_TIMEOUT_SECONDS", 60)
+    try:
+        timeout = int(value)
+    except (TypeError, ValueError) as exc:
+        raise AIProviderError(f"Invalid timeout for AI provider '{provider}'", status_code=503) from exc
+    if timeout <= 0:
+        raise AIProviderError(f"Invalid timeout for AI provider '{provider}'", status_code=503)
+    return timeout
+
+
 def get_api_key(provider: str = None) -> str:
     cfg = get_provider_config(provider)
 
@@ -237,7 +254,10 @@ def get_api_key(provider: str = None) -> str:
 
 
 def _internal_base_url() -> str:
-    return os.getenv("FUCO_AI_INTERNAL_BASE_URL", "").strip().rstrip("/")
+    configured = get_provider_config("internal").get("base_url", "")
+    if not isinstance(configured, str):
+        return ""
+    return (configured.strip() or os.getenv("FUCO_AI_INTERNAL_BASE_URL", "").strip()).rstrip("/")
 
 
 def _valid_internal_base_url(base_url: str) -> bool:
@@ -276,7 +296,7 @@ def resolve_provider(requested: str = None) -> str:
     if not get_api_key(provider_id):
         raise AIProviderError(f"AI provider '{provider_id}' has no API key configured", status_code=503)
     if provider_id == "internal" and not _valid_internal_base_url(_internal_base_url()):
-        raise AIProviderError("Internal AI base URL is missing or invalid; configure FUCO_AI_INTERNAL_BASE_URL with an HTTPS URL", status_code=503)
+        raise AIProviderError("Internal AI base URL is missing or invalid; configure internal base_url with an HTTPS URL", status_code=503)
     return provider_id
 
 
@@ -508,7 +528,7 @@ class _NoRedirect(url_request.HTTPRedirectHandler):
 def call_internal(bundle: dict) -> Tuple[dict, dict]:
     base_url = _internal_base_url()
     if not _valid_internal_base_url(base_url):
-        raise AIProviderError("Internal AI base URL is missing or invalid; configure FUCO_AI_INTERNAL_BASE_URL with an HTTPS URL", status_code=503)
+        raise AIProviderError("Internal AI base URL is missing or invalid; configure internal base_url with an HTTPS URL", status_code=503)
     api_key = get_api_key("internal")
     if not api_key:
         raise AIProviderError("Internal AI API key not configured", status_code=503)
@@ -535,7 +555,7 @@ def call_internal(bundle: dict) -> Tuple[dict, dict]:
         headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
         method="POST",
     )
-    timeout = int(getattr(ai_cfg, "AI_TIMEOUT_SECONDS", 60))
+    timeout = _get_provider_timeout("internal")
     retries = max(0, int(getattr(ai_cfg, "AI_TIMEOUT_RETRIES", 1)))
     opener = url_request.build_opener(_NoRedirect())
     started = time.time()
@@ -598,10 +618,13 @@ def call_gemini(bundle: dict) -> Tuple[dict, dict]:
     if not api_key:
         raise RuntimeError("AI API key not configured")
 
-    endpoint_tpl = getattr(
-        ai_cfg,
-        "AI_GEMINI_ENDPOINT_TEMPLATE",
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+    endpoint_tpl = get_provider_config("gemini").get(
+        "endpoint_template",
+        getattr(
+            ai_cfg,
+            "AI_GEMINI_ENDPOINT_TEMPLATE",
+            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        ),
     )
     endpoint = endpoint_tpl.format(model=model)
 
@@ -677,7 +700,7 @@ def call_gemini(bundle: dict) -> Tuple[dict, dict]:
         method="POST",
     )
 
-    timeout = int(getattr(ai_cfg, "AI_TIMEOUT_SECONDS", 30))
+    timeout = _get_provider_timeout("gemini")
     timeout_retries = int(getattr(ai_cfg, "AI_TIMEOUT_RETRIES", 1) or 1)
     started = time.time()
 
@@ -871,8 +894,10 @@ def call_gti(bundle: dict) -> Tuple[dict, dict]:
     if not api_key:
         raise AIProviderError("GTI API key not configured", status_code=503)
 
-    base_url = str(getattr(ai_cfg, "AI_GTI_BASE_URL", "https://www.virustotal.com/api/v3")).rstrip("/")
-    timeout = int(getattr(ai_cfg, "AI_GTI_TIMEOUT_SECONDS", 900))
+    base_url = str(get_provider_config("gti").get(
+        "base_url", getattr(ai_cfg, "AI_GTI_BASE_URL", "https://www.virustotal.com/api/v3")
+    )).rstrip("/")
+    timeout = _get_provider_timeout("gti")
     url = base_url + "/agentspace/sessions"
 
     system_prompt, user_prompt = _build_prompt_parts(bundle)

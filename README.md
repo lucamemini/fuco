@@ -391,13 +391,14 @@ export GEMINI_API_KEY="your-key-here"
 
 **Internal OpenAI-compatible provider:**
 
-Enable the `internal` entry in `AI_PROVIDERS` in `config_ai.py` and adjust its
-`model` if needed. Set `AI_PROVIDER = 'internal'` to make it the default, or
-select it in the AI panel. Configure the HTTPS API base URL (ending in `/v1`,
-without `/chat/completions`) and token in the application process environment:
+Enable the `internal` entry in `AI_PROVIDERS` in `config_ai.py`, set its
+`base_url` to the HTTPS API base URL (ending in `/v1`, without
+`/chat/completions`), and adjust its `model` if needed. Set
+`AI_PROVIDER = 'internal'` to make it the default, or select it in the AI panel.
+If `base_url` is empty, the `FUCO_AI_INTERNAL_BASE_URL` environment variable
+is used instead. Configure the token in the application process environment:
 
 ```bash
-export FUCO_AI_INTERNAL_BASE_URL="https://your-internal-host/v1"
 export FUCO_AI_INTERNAL_API_KEY="your-token"
 ```
 
@@ -405,13 +406,15 @@ Alternatively, store the token as `AI_INTERNAL_API_KEY` in the gitignored
 `secretai.py`. Never commit the token or internal URL. The server must support
 OpenAI-compatible chat completions and return the assessment as JSON text.
 `AI_INTERNAL_REASONING_EFFORT` defaults to `low`; set it to `None` if the
-server does not support that parameter. Requests use the existing AI timeout,
+server does not support that parameter. Requests use the provider timeout,
 output token limit, prompts and TLP/PAP guardrails. Redirects are rejected.
 
 **Main settings in `config_ai.py`:**
 - `AI_ENABLED`: enable/disable the feature
 - `AI_MODEL`: Gemini model to use
-- `AI_TIMEOUT_SECONDS`: upstream timeout for AI calls
+- `AI_PROVIDERS[provider]['timeout_seconds']`: upstream timeout for each provider
+- `AI_PROVIDERS['gemini']['endpoint_template']`: Gemini endpoint with a `{model}` placeholder
+- `AI_PROVIDERS['gti']['base_url']`: Google Threat Intelligence API base URL
 - `AI_CACHE_TTL_MINUTES`: retention for cached assessments
 - `AI_REDACTION_ENABLED`: optional redaction of sensitive values before sending data
 - `AI_PROMPT_INJECTION_GUARD_ENABLED`: guardrails for untrusted analyzer output in prompts
